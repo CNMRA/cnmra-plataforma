@@ -12,9 +12,31 @@ type InscripcionFila = {
   estudiante_id: string;
   curso_solicitado_id: string | null;
   anio_lectivo: number | null;
-  estudiantes: { nombre_completo: string } | null;
+  estudiantes: {
+    nombre_completo: string;
+    cedula: string | null;
+    fecha_nacimiento: string | null;
+    verificar: boolean | null;
+    familia_id: string | null;
+    familias: { tutor_nombre: string | null; tutor_cedula: string | null; tutor_telefono: string | null } | null;
+  } | null;
   cursos: { id: string; grado: string; turno: string } | null;
 };
+
+type FormEdicion = {
+  nombre: string;
+  cedula: string;
+  fecha: string;
+  verificado: boolean;
+  tutorNombre: string;
+  tutorTelefono: string;
+  tutorCedula: string;
+};
+
+// Nombres siempre en MAYÚSCULA, sin espacios de más
+const mayus = (t: string) => t.replace(/\s+/g, " ").trim().toLocaleUpperCase("es");
+const soloDigitos = (t: string) => t.replace(/\D/g, "");
+const sinTildes = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 const ANIO_ACTUAL = new Date().getFullYear();
 const ANIOS_LECTIVOS = [ANIO_ACTUAL - 1, ANIO_ACTUAL, ANIO_ACTUAL + 1, ANIO_ACTUAL + 2, ANIO_ACTUAL + 3];
@@ -42,6 +64,13 @@ export default function InscripcionInstitucional() {
   const [mostrarNuevaSeccion, setMostrarNuevaSeccion] = useState<Record<string, boolean>>({});
   const [procesando, setProcesando] = useState<string | null>(null);
 
+  const [anioPanel, setAnioPanel] = useState("2027");
+  const [busqueda, setBusqueda] = useState("");
+  const [avisoCierre, setAvisoCierre] = useState<{ cerrado: boolean; texto: string } | null>(null);
+  const [editandoId, setEditandoId] = useState<string | null>(null);
+  const [formEdicion, setFormEdicion] = useState<FormEdicion | null>(null);
+  const [mensajeEdicion, setMensajeEdicion] = useState<string | null>(null);
+
   const cargar = useCallback(async () => {
     const { data: cursosData } = await supabase
       .from("cursos")
@@ -49,23 +78,52 @@ export default function InscripcionInstitucional() {
       .order("orden");
     setCursos((cursosData as unknown as Curso[]) ?? []);
 
-    const columnas = "id, estado, creado_en, estudiante_id, curso_solicitado_id, anio_lectivo, estudiantes(nombre_completo), cursos(id, grado, turno)";
-    const { data: pendientesData } = await supabase
+    const columnas =
+      "id, estado, creado_en, estudiante_id, curso_solicitado_id, anio_lectivo, estudiantes(nombre_completo, cedula, fecha_nacimiento, verificar, familia_id, familias(tutor_nombre, tutor_cedula, tutor_telefono)), cursos(id, grado, turno)";
+    const { data: filasData } = await supabase
       .from("inscripciones")
       .select(columnas)
-      .eq("estado", "pendiente")
-      .order("creado_en", { ascending: false });
-    const { data: recientesData } = await supabase
-      .from("inscripciones")
-      .select(columnas)
-      .neq("estado", "pendiente")
+      .eq("anio_lectivo", Number(anioPanel))
       .order("creado_en", { ascending: false })
-      .limit(15);
-    setPendientes([
-      ...((pendientesData as unknown as InscripcionFila[]) ?? []),
-      ...((recientesData as unknown as InscripcionFila[]) ?? []),
-    ]);
-  }, [supabase]);
+      .limit(1000);
+    const filas = ((filasData as unknown as InscripcionFila[]) ?? []).slice();
+    filas.sort((a, b) => {
+      const pa = a.estado === "pendiente" ? 0 : 1;
+      const pb = b.estado === "pendiente" ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return (a.estudiantes?.nombre_completo ?? "").localeCompare(b.estudiantes?.nombre_completo ?? "", "es");
+    });
+    setPendientes(filas);
+
+    // Aviso de cierre/reapertura de inscripciones para las familias
+    const { data: cfg } = await supabase
+      .from("configuracion_inscripcion")
+      .select("cierra_en, reabre_en")
+      .eq("id", 1)
+      .maybeSingle();
+    if (cfg?.cierra_en && cfg?.reabre_en) {
+      const ahora = Date.now();
+      const cierra = new Date(cfg.cierra_en as string);
+      const reabre = new Date(cfg.reabre_en as string);
+      const fmt = (d: Date) =>
+        d.toLocaleString("es-PY", { timeZone: "America/Asuncion", dateStyle: "long", timeStyle: "short" });
+      if (ahora < cierra.getTime()) {
+        setAvisoCierre({
+          cerrado: false,
+          texto: `Las familias podrán inscribir hasta el ${fmt(cierra)}. Se reabre el ${fmt(reabre)}.`,
+        });
+      } else if (ahora < reabre.getTime()) {
+        setAvisoCierre({
+          cerrado: true,
+          texto: `Inscripciones de familias CERRADAS hasta el ${fmt(reabre)}. El colegio sí puede seguir cargando.`,
+        });
+      } else {
+        setAvisoCierre(null);
+      }
+    } else {
+      setAvisoCierre(null);
+    }
+  }, [supabase, anioPanel]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial de datos desde Supabase
@@ -90,7 +148,7 @@ export default function InscripcionInstitucional() {
       const { data: nuevaFamilia, error: errorFamilia } = await supabase
         .from("familias")
         .insert({
-          tutor_nombre: tutorNombre,
+          tutor_nombre: mayus(tutorNombre),
           tutor_cedula: tutorCedula,
           tutor_parentesco: tutorParentesco,
           tutor_telefono: tutorTelefono,
@@ -112,7 +170,7 @@ export default function InscripcionInstitucional() {
       .from("estudiantes")
       .insert({
         familia_id: familiaId,
-        nombre_completo: estudianteNombre,
+        nombre_completo: mayus(estudianteNombre),
         fecha_nacimiento: fechaNacimiento || null,
       })
       .select("id")
@@ -147,6 +205,68 @@ export default function InscripcionInstitucional() {
     setCursoId("");
     setAnioLectivo(String(ANIO_ACTUAL));
     setGuardando(false);
+    cargar();
+  }
+
+  function abrirEdicion(p: InscripcionFila) {
+    setMensajeEdicion(null);
+    setEditandoId(p.id);
+    setFormEdicion({
+      nombre: p.estudiantes?.nombre_completo ?? "",
+      cedula: p.estudiantes?.cedula ?? "",
+      fecha: p.estudiantes?.fecha_nacimiento ?? "",
+      verificado: false,
+      tutorNombre: p.estudiantes?.familias?.tutor_nombre ?? "",
+      tutorTelefono: p.estudiantes?.familias?.tutor_telefono ?? "",
+      tutorCedula: p.estudiantes?.familias?.tutor_cedula ?? "",
+    });
+  }
+
+  async function guardarEdicion(p: InscripcionFila) {
+    if (!formEdicion) return;
+    const nombre = mayus(formEdicion.nombre);
+    if (!nombre) {
+      setMensajeEdicion("El nombre del estudiante no puede quedar vacío.");
+      return;
+    }
+    setProcesando(p.id);
+    setMensajeEdicion(null);
+
+    const cambios: Record<string, unknown> = {
+      nombre_completo: nombre,
+      cedula: soloDigitos(formEdicion.cedula) || null,
+      fecha_nacimiento: formEdicion.fecha || null,
+    };
+    if (formEdicion.verificado) cambios.verificar = false;
+
+    const { error: errorEst } = await supabase.from("estudiantes").update(cambios).eq("id", p.estudiante_id);
+    if (errorEst) {
+      setMensajeEdicion("NO se pudo guardar al estudiante: " + errorEst.message);
+      setProcesando(null);
+      return;
+    }
+
+    const familiaId = p.estudiantes?.familia_id;
+    if (familiaId) {
+      const { error: errorFam } = await supabase
+        .from("familias")
+        .update({
+          tutor_nombre: mayus(formEdicion.tutorNombre) || null,
+          tutor_telefono: formEdicion.tutorTelefono.trim() || null,
+          tutor_cedula: soloDigitos(formEdicion.tutorCedula) || null,
+        })
+        .eq("id", familiaId);
+      if (errorFam) {
+        setMensajeEdicion("Se guardó el estudiante, pero NO los datos del padre/madre: " + errorFam.message);
+        setProcesando(null);
+        cargar();
+        return;
+      }
+    }
+
+    setProcesando(null);
+    setEditandoId(null);
+    setFormEdicion(null);
     cargar();
   }
 
@@ -209,6 +329,18 @@ export default function InscripcionInstitucional() {
         </p>
       </div>
 
+      {avisoCierre && (
+        <div
+          className={`text-sm rounded-lg px-3 py-2 border ${
+            avisoCierre.cerrado
+              ? "bg-[#FBEAE8] text-danger border-danger"
+              : "bg-[#FBEFE6] text-warning border-warning"
+          }`}
+        >
+          {avisoCierre.texto}
+        </div>
+      )}
+
       <form onSubmit={guardar} className="bg-card border border-border rounded-xl p-5 grid md:grid-cols-2 gap-4">
         <Campo label="Cédula del tutor" value={tutorCedula} onChange={setTutorCedula} required />
         <Campo label="Nombre completo del tutor" value={tutorNombre} onChange={setTutorNombre} required />
@@ -267,21 +399,57 @@ export default function InscripcionInstitucional() {
       </form>
 
       <div className="bg-card border border-border rounded-xl p-5">
-        <h3 className="font-display text-lg mb-1">Últimas inscripciones</h3>
+        <div className="flex flex-wrap items-end justify-between gap-3 mb-1">
+          <h3 className="font-display text-lg">Inscripciones {anioPanel}</h3>
+          <label className="flex flex-col gap-1 text-[12px] font-medium">
+            Año lectivo del panel
+            <select
+              value={anioPanel}
+              onChange={(e) => setAnioPanel(e.target.value)}
+              className="h-9 rounded-lg border border-border px-3 text-sm bg-card"
+            >
+              {ANIOS_LECTIVOS.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <p className="text-xs text-text-soft mb-3">
-          Las inscripciones pendientes necesitan que les asignes una sección para
-          quedar matriculadas y aparecer en Calificaciones y Seguimiento.
+          {pendientes.length} inscripciones · {pendientes.filter((x) => x.estado === "pendiente").length} pendientes.
+          Las pendientes necesitan que les asignes una sección para quedar matriculadas y aparecer en
+          Calificaciones y Seguimiento. Los que dicen <b className="text-warning">(verificar)</b> tienen datos que
+          conviene confirmar con la familia.
         </p>
+        <input
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+          placeholder="Buscar por nombre o cédula…"
+          className="h-10 w-full rounded-lg border border-border px-3 text-sm bg-card mb-3"
+        />
         <div className="flex flex-col">
-          {pendientes.map((p) => {
+          {pendientes
+            .filter((p) => {
+              const q = sinTildes(busqueda.trim());
+              if (!q) return true;
+              return (
+                sinTildes(p.estudiantes?.nombre_completo ?? "").includes(q) ||
+                (/^[\d.\s-]+$/.test(q) && (p.estudiantes?.cedula ?? "").includes(q.replace(/\D/g, "")))
+              );
+            })
+            .map((p) => {
             const curso = p.cursos ? cursos.find((c) => c.id === p.cursos!.id) : undefined;
             const ocupado = procesando === p.id;
             return (
               <div key={p.id} className="flex flex-col gap-2.5 py-3 border-b border-border last:border-none">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span>
-                    {p.estudiantes?.nombre_completo ?? "—"} — {p.cursos ? `${p.cursos.grado} (${p.cursos.turno})` : "sin curso"}
-                    {p.anio_lectivo ? ` · Año ${p.anio_lectivo}` : ""}
+                    {p.estudiantes?.nombre_completo ?? "—"}
+                    {p.estudiantes?.verificar && <b className="text-warning"> (verificar)</b>}
+                    {" — "}
+                    {p.cursos ? `${p.cursos.grado} (${p.cursos.turno})` : "sin curso"}
+                    {p.estudiantes?.cedula ? ` · C.I. ${p.estudiantes.cedula}` : ""}
                   </span>
                   <span
                     className={`text-xs font-semibold px-2 py-1 rounded-full ${
@@ -295,6 +463,67 @@ export default function InscripcionInstitucional() {
                     {p.estado}
                   </span>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs text-text-soft">
+                  <span>
+                    Padre/madre/tutor: {p.estudiantes?.familias?.tutor_nombre ?? "—"}
+                    {p.estudiantes?.familias?.tutor_telefono ? ` · Tel. ${p.estudiantes.familias.tutor_telefono}` : " · sin teléfono"}
+                  </span>
+                  {editandoId !== p.id && (
+                    <button
+                      type="button"
+                      onClick={() => abrirEdicion(p)}
+                      className="h-8 rounded-lg border border-border text-navy font-semibold text-xs px-3"
+                    >
+                      ✏️ Editar datos
+                    </button>
+                  )}
+                </div>
+
+                {editandoId === p.id && formEdicion && (
+                  <div className="bg-bg rounded-lg p-3 grid md:grid-cols-2 gap-3">
+                    <Campo label="Apellidos y nombres del estudiante" value={formEdicion.nombre} onChange={(v) => setFormEdicion({ ...formEdicion, nombre: v })} required />
+                    <Campo label="Cédula del estudiante (solo números)" value={formEdicion.cedula} onChange={(v) => setFormEdicion({ ...formEdicion, cedula: v })} />
+                    <Campo label="Fecha de nacimiento" type="date" value={formEdicion.fecha} onChange={(v) => setFormEdicion({ ...formEdicion, fecha: v })} />
+                    <Campo label="Nombre del padre/madre/tutor" value={formEdicion.tutorNombre} onChange={(v) => setFormEdicion({ ...formEdicion, tutorNombre: v })} />
+                    <Campo label="Teléfono del padre/madre/tutor" value={formEdicion.tutorTelefono} onChange={(v) => setFormEdicion({ ...formEdicion, tutorTelefono: v })} />
+                    <Campo label="Cédula del padre/madre/tutor (solo números)" value={formEdicion.tutorCedula} onChange={(v) => setFormEdicion({ ...formEdicion, tutorCedula: v })} />
+                    {p.estudiantes?.verificar && (
+                      <label className="md:col-span-2 flex items-center gap-2 text-[13px] font-medium">
+                        <input
+                          type="checkbox"
+                          checked={formEdicion.verificado}
+                          onChange={(e) => setFormEdicion({ ...formEdicion, verificado: e.target.checked })}
+                        />
+                        Ya verifiqué estos datos (quitar la marca verificar)
+                      </label>
+                    )}
+                    {mensajeEdicion && (
+                      <div className="md:col-span-2 text-sm text-danger font-semibold">{mensajeEdicion}</div>
+                    )}
+                    <div className="md:col-span-2 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={procesando === p.id}
+                        onClick={() => guardarEdicion(p)}
+                        className="h-10 rounded-lg bg-navy text-white font-semibold text-sm px-4 disabled:opacity-50"
+                      >
+                        {procesando === p.id ? "Guardando…" : "Guardar cambios"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditandoId(null);
+                          setFormEdicion(null);
+                          setMensajeEdicion(null);
+                        }}
+                        className="h-10 rounded-lg border border-border font-semibold text-sm px-4"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {p.estado === "rechazada" && (
                   <div className="bg-bg rounded-lg p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -405,7 +634,9 @@ export default function InscripcionInstitucional() {
               </div>
             );
           })}
-          {pendientes.length === 0 && <p className="text-sm text-text-soft">Todavía no hay inscripciones cargadas.</p>}
+          {pendientes.length === 0 && (
+            <p className="text-sm text-text-soft">No hay inscripciones cargadas para {anioPanel}.</p>
+          )}
         </div>
       </div>
     </div>
