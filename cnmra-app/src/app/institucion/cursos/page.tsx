@@ -311,6 +311,17 @@ export default function CursosPage() {
                                           ✏️ Editar
                                         </button>
                                       )}
+                                      {editandoId !== m.id && (
+                                        <a
+                                          href={`/institucion/formulario-2027/${m.estudiante_id}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          title="Imprimir ficha y Carta de Compromiso"
+                                          className="h-7 inline-flex items-center rounded-md border border-border text-navy font-semibold text-[11px] px-2 bg-card"
+                                        >
+                                          🖨️ Ficha y Carta
+                                        </a>
+                                      )}
                                     </span>
                                   </div>
                                   {editandoId === m.id && formEdicion && (
