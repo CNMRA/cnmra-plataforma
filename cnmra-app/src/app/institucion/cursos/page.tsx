@@ -18,9 +18,36 @@ type Curso = {
 type MatriculadoFila = {
   id: string;
   estado: string;
+  estudiante_id: string;
   curso_solicitado_id: string | null;
-  estudiantes: { nombre_completo: string; cedula: string | null } | null;
+  estudiantes: {
+    nombre_completo: string;
+    cedula: string | null;
+    fecha_nacimiento: string | null;
+    verificar: boolean | null;
+    familia_id: string | null;
+    familias: { tutor_nombre: string | null; tutor_cedula: string | null; tutor_telefono: string | null } | null;
+  } | null;
   secciones: { nombre: string } | null;
+};
+
+type FormEdicion = {
+  nombre: string;
+  cedula: string;
+  fecha: string;
+  verificado: boolean;
+  tutorNombre: string;
+  tutorTelefono: string;
+  tutorCedula: string;
+};
+
+// Nombres siempre en MAYÚSCULA, sin espacios de más
+const mayus = (t: string) => t.replace(/\s+/g, " ").trim().toLocaleUpperCase("es");
+const soloDigitos = (t: string) => t.replace(/\D/g, "");
+const fechaCorta = (f: string | null | undefined) => {
+  if (!f) return "—";
+  const [a, m, d] = f.split("-");
+  return a && m && d ? `${d}/${m}/${a}` : f;
 };
 
 const etiquetaTurno: Record<string, string> = {
@@ -36,6 +63,10 @@ export default function CursosPage() {
   const [todos, setTodos] = useState<MatriculadoFila[]>([]);
   const [soloCurso, setSoloCurso] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [editandoId, setEditandoId] = useState<string | null>(null);
+  const [formEdicion, setFormEdicion] = useState<FormEdicion | null>(null);
+  const [mensajeEdicion, setMensajeEdicion] = useState<string | null>(null);
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
   const matriculados = todos.filter((m) => m.estado === "aprobada");
 
   const cargar = useCallback(async () => {
@@ -49,7 +80,7 @@ export default function CursosPage() {
     if (anio !== ANIO_LECTIVO_ACTIVO) {
       const { data: inscripcionesData } = await supabase
         .from("inscripciones")
-        .select("id, estado, curso_solicitado_id, estudiantes(nombre_completo, cedula), secciones:seccion_asignada_id(nombre)")
+        .select("id, estado, estudiante_id, curso_solicitado_id, estudiantes(nombre_completo, cedula, fecha_nacimiento, verificar, familia_id, familias(tutor_nombre, tutor_cedula, tutor_telefono)), secciones:seccion_asignada_id(nombre)")
         .eq("anio_lectivo", anio)
         .in("estado", ["aprobada", "pendiente"]);
       setTodos((inscripcionesData as unknown as MatriculadoFila[]) ?? []);
@@ -70,6 +101,68 @@ export default function CursosPage() {
     window.addEventListener("afterprint", alTerminar);
     return () => window.removeEventListener("afterprint", alTerminar);
   }, []);
+
+  function abrirEdicion(m: MatriculadoFila) {
+    setMensajeEdicion(null);
+    setEditandoId(m.id);
+    setFormEdicion({
+      nombre: m.estudiantes?.nombre_completo ?? "",
+      cedula: m.estudiantes?.cedula ?? "",
+      fecha: m.estudiantes?.fecha_nacimiento ?? "",
+      verificado: false,
+      tutorNombre: m.estudiantes?.familias?.tutor_nombre ?? "",
+      tutorTelefono: m.estudiantes?.familias?.tutor_telefono ?? "",
+      tutorCedula: m.estudiantes?.familias?.tutor_cedula ?? "",
+    });
+  }
+
+  async function guardarEdicion(m: MatriculadoFila) {
+    if (!formEdicion) return;
+    const nombre = mayus(formEdicion.nombre);
+    if (!nombre) {
+      setMensajeEdicion("El nombre del estudiante no puede quedar vacío.");
+      return;
+    }
+    setGuardandoEdicion(true);
+    setMensajeEdicion(null);
+
+    const cambios: Record<string, unknown> = {
+      nombre_completo: nombre,
+      cedula: soloDigitos(formEdicion.cedula) || null,
+      fecha_nacimiento: formEdicion.fecha || null,
+    };
+    if (formEdicion.verificado) cambios.verificar = false;
+
+    const { error: errorEst } = await supabase.from("estudiantes").update(cambios).eq("id", m.estudiante_id);
+    if (errorEst) {
+      setMensajeEdicion("NO se pudo guardar al estudiante: " + errorEst.message);
+      setGuardandoEdicion(false);
+      return;
+    }
+
+    const familiaId = m.estudiantes?.familia_id;
+    if (familiaId) {
+      const { error: errorFam } = await supabase
+        .from("familias")
+        .update({
+          tutor_nombre: mayus(formEdicion.tutorNombre) || null,
+          tutor_telefono: formEdicion.tutorTelefono.trim() || null,
+          tutor_cedula: soloDigitos(formEdicion.tutorCedula) || null,
+        })
+        .eq("id", familiaId);
+      if (errorFam) {
+        setMensajeEdicion("Se guardó el estudiante, pero NO los datos del padre/madre: " + errorFam.message);
+        setGuardandoEdicion(false);
+        cargar();
+        return;
+      }
+    }
+
+    setGuardandoEdicion(false);
+    setEditandoId(null);
+    setFormEdicion(null);
+    cargar();
+  }
 
   function imprimir(cursoId: string | null) {
     setSoloCurso(cursoId);
@@ -178,7 +271,7 @@ export default function CursosPage() {
                         );
                       }
 
-                      const delCurso = matriculados.filter((m) => m.curso_solicitado_id === c.id);
+                      const delCurso = matriculados.filter((m) => m.curso_solicitado_id === c.id).sort(ordenar);
                       return (
                         <div key={c.id} className="bg-bg rounded-lg px-3 py-2.5 text-sm flex flex-col gap-1.5">
                           <div className="flex items-center justify-between gap-2">
@@ -200,9 +293,70 @@ export default function CursosPage() {
                           {delCurso.length > 0 && (
                             <div className="flex flex-col gap-0.5 pl-0.5">
                               {delCurso.map((m) => (
-                                <div key={m.id} className="text-xs text-text-soft flex items-center justify-between gap-2">
-                                  <span>{m.estudiantes?.nombre_completo ?? "—"}</span>
-                                  <span>{m.secciones?.nombre ? `Sección ${m.secciones.nombre}` : "sin sección"}</span>
+                                <div key={m.id} className="flex flex-col gap-1.5">
+                                  <div className="text-xs text-text-soft flex items-center justify-between gap-2">
+                                    <span>
+                                      {m.estudiantes?.nombre_completo ?? "—"}
+                                      {m.estudiantes?.verificar && <b className="text-warning"> (verificar)</b>}
+                                    </span>
+                                    <span className="flex items-center gap-2 shrink-0">
+                                      <span>{m.secciones?.nombre ? `Sección ${m.secciones.nombre}` : "sin sección"}</span>
+                                      {editandoId !== m.id && (
+                                        <button
+                                          type="button"
+                                          title="Editar datos"
+                                          onClick={() => abrirEdicion(m)}
+                                          className="h-7 rounded-md border border-border text-navy font-semibold text-[11px] px-2 bg-card"
+                                        >
+                                          ✏️ Editar
+                                        </button>
+                                      )}
+                                    </span>
+                                  </div>
+                                  {editandoId === m.id && formEdicion && (
+                                    <div className="bg-card border border-border rounded-lg p-3 grid sm:grid-cols-2 gap-3 my-1">
+                                      <Campo label="Apellidos y nombres del estudiante" value={formEdicion.nombre} onChange={(v) => setFormEdicion({ ...formEdicion, nombre: v })} />
+                                      <Campo label="Cédula del estudiante (solo números)" value={formEdicion.cedula} onChange={(v) => setFormEdicion({ ...formEdicion, cedula: v })} />
+                                      <Campo label="Fecha de nacimiento" type="date" value={formEdicion.fecha} onChange={(v) => setFormEdicion({ ...formEdicion, fecha: v })} />
+                                      <Campo label="Nombre y apellido del responsable" value={formEdicion.tutorNombre} onChange={(v) => setFormEdicion({ ...formEdicion, tutorNombre: v })} />
+                                      <Campo label="Teléfono del responsable" value={formEdicion.tutorTelefono} onChange={(v) => setFormEdicion({ ...formEdicion, tutorTelefono: v })} />
+                                      <Campo label="Cédula del responsable (solo números)" value={formEdicion.tutorCedula} onChange={(v) => setFormEdicion({ ...formEdicion, tutorCedula: v })} />
+                                      {m.estudiantes?.verificar && (
+                                        <label className="sm:col-span-2 flex items-center gap-2 text-[13px] font-medium">
+                                          <input
+                                            type="checkbox"
+                                            checked={formEdicion.verificado}
+                                            onChange={(e) => setFormEdicion({ ...formEdicion, verificado: e.target.checked })}
+                                          />
+                                          Ya verifiqué estos datos (quitar la marca verificar)
+                                        </label>
+                                      )}
+                                      {mensajeEdicion && (
+                                        <div className="sm:col-span-2 text-sm text-danger font-semibold">{mensajeEdicion}</div>
+                                      )}
+                                      <div className="sm:col-span-2 flex gap-2">
+                                        <button
+                                          type="button"
+                                          disabled={guardandoEdicion}
+                                          onClick={() => guardarEdicion(m)}
+                                          className="h-10 rounded-lg bg-navy text-white font-semibold text-sm px-4 disabled:opacity-50"
+                                        >
+                                          {guardandoEdicion ? "Guardando…" : "Guardar cambios"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditandoId(null);
+                                            setFormEdicion(null);
+                                            setMensajeEdicion(null);
+                                          }}
+                                          className="h-10 rounded-lg border border-border font-semibold text-sm px-4"
+                                        >
+                                          Cancelar
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               ))}
                             </div>
@@ -246,20 +400,26 @@ export default function CursosPage() {
               <thead>
                 <tr>
                   <th style={{ ...celdaImp, width: "28px" }}>N°</th>
-                  <th style={celdaImp}>Apellido y nombre</th>
-                  <th style={{ ...celdaImp, width: "90px" }}>Cédula</th>
-                  <th style={{ ...celdaImp, width: "80px" }}>Sección</th>
-                  <th style={{ ...celdaImp, width: "90px" }}>Estado</th>
+                  <th style={celdaImp}>Apellido y nombres</th>
+                  <th style={{ ...celdaImp, width: "80px" }}>C.I.</th>
+                  <th style={{ ...celdaImp, width: "80px" }}>Fecha de nac.</th>
+                  <th style={celdaImp}>Responsable</th>
+                  <th style={{ ...celdaImp, width: "90px" }}>Teléfono</th>
                 </tr>
               </thead>
               <tbody>
                 {b.filas.map((f, i) => (
                   <tr key={f.id}>
                     <td style={celdaImp}>{i + 1}</td>
-                    <td style={celdaImp}>{f.estudiantes?.nombre_completo ?? "—"}</td>
+                    <td style={celdaImp}>
+                      {f.estudiantes?.nombre_completo ?? "—"}
+                      {f.estudiantes?.verificar ? " (verificar)" : ""}
+                      {f.estado !== "aprobada" ? " (pendiente)" : ""}
+                    </td>
                     <td style={celdaImp}>{f.estudiantes?.cedula ?? "—"}</td>
-                    <td style={celdaImp}>{f.secciones?.nombre ?? "sin sección"}</td>
-                    <td style={celdaImp}>{f.estado === "aprobada" ? "Matriculado" : "Pendiente"}</td>
+                    <td style={celdaImp}>{fechaCorta(f.estudiantes?.fecha_nacimiento)}</td>
+                    <td style={celdaImp}>{f.estudiantes?.familias?.tutor_nombre ?? "—"}</td>
+                    <td style={celdaImp}>{f.estudiantes?.familias?.tutor_telefono ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -269,5 +429,28 @@ export default function CursosPage() {
       ))}
     </div>
     </>
+  );
+}
+function Campo({
+  label,
+  value,
+  onChange,
+  type = "text",
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  type?: string;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5 text-[12.5px] font-medium">
+      {label}
+      <input
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-10 w-full rounded-lg border border-border px-3 text-sm bg-card focus:outline-none focus:border-teal"
+      />
+    </label>
   );
 }
