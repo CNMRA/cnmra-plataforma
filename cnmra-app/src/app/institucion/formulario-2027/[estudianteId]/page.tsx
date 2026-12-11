@@ -275,7 +275,7 @@ export default async function FormularioMatriculacion2027Colegio({ params }: { p
             </tr>
             <tr>
               <td className="campo">Pueblo indígena</td>
-              <td>{lleno(ficha?.pueblo_indigena)}</td>
+              <td>{!ficha?.pueblo_indigena ? lleno(null) : ficha.pueblo_indigena.toUpperCase() === "NO" ? "No" : `Sí — ${ficha.pueblo_indigena}`}</td>
             </tr>
           </tbody>
         </table>
