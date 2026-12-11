@@ -150,10 +150,10 @@ export default function InscripcionInstitucional() {
         .insert({
           tutor_nombre: mayus(tutorNombre),
           tutor_cedula: tutorCedula,
-          tutor_parentesco: tutorParentesco,
+          tutor_parentesco: mayus(tutorParentesco),
           tutor_telefono: tutorTelefono,
           tutor_email: tutorEmail,
-          tutor_direccion: tutorDireccion,
+          tutor_direccion: mayus(tutorDireccion),
         })
         .select("id")
         .single();
@@ -274,8 +274,12 @@ export default function InscripcionInstitucional() {
     const seccionId = seccionSeleccionada[fila.id];
     if (!seccionId) return;
     setProcesando(fila.id);
-    await supabase.from("estudiantes").update({ seccion_id: seccionId }).eq("id", fila.estudiante_id);
-    await supabase.from("inscripciones").update({ estado: "aprobada" }).eq("id", fila.id);
+    // La sección se guarda SOLO en la inscripción de este año (no en el estudiante),
+    // para que los alumnos de un año no aparezcan mezclados en las listas de otro.
+    await supabase
+      .from("inscripciones")
+      .update({ estado: "aprobada", seccion_asignada_id: seccionId })
+      .eq("id", fila.id);
     setProcesando(null);
     cargar();
   }
@@ -287,16 +291,46 @@ export default function InscripcionInstitucional() {
     cargar();
   }
 
-  // Borra el estudiante y su inscripción por completo (sirve tanto para rechazadas
-  // como para pendientes incompletas), para que la familia pueda volver a inscribirlo
-  // sin que la cédula figure como "ya usada".
+  // Elimina una inscripción rechazada o pendiente incompleta.
+  // - Si el estudiante NO tiene otros datos (otras inscripciones, asistencias, notas),
+  //   se borra el registro completo para que la familia pueda volver a inscribirlo
+  //   sin que la cédula figure como "ya usada".
+  // - Si SÍ tiene otros datos (por ejemplo, ya cursó en otro año), se borra
+  //   únicamente esta inscripción y el estudiante se conserva con todo su historial.
   async function eliminarInscripcionRechazada(fila: InscripcionFila) {
-    const confirmado = window.confirm(
-      `¿Eliminar definitivamente a ${fila.estudiantes?.nombre_completo ?? "este estudiante"}?\n\nEsto borra el registro completo (no solo la inscripción), para que la familia pueda volver a inscribirlo si corresponde.`
-    );
-    if (!confirmado) return;
+    const nombre = fila.estudiantes?.nombre_completo ?? "este estudiante";
     setProcesando(fila.id);
-    await supabase.from("estudiantes").delete().eq("id", fila.estudiante_id);
+
+    const [otras, asist, notas] = await Promise.all([
+      supabase
+        .from("inscripciones")
+        .select("id", { count: "exact", head: true })
+        .eq("estudiante_id", fila.estudiante_id)
+        .neq("id", fila.id),
+      supabase.from("asistencias").select("id", { count: "exact", head: true }).eq("estudiante_id", fila.estudiante_id),
+      supabase.from("calificaciones").select("id", { count: "exact", head: true }).eq("estudiante_id", fila.estudiante_id),
+    ]);
+    const tieneOtrosDatos = (otras.count ?? 0) > 0 || (asist.count ?? 0) > 0 || (notas.count ?? 0) > 0;
+
+    if (tieneOtrosDatos) {
+      const confirmadoSolo = window.confirm(
+        `${nombre} tiene otros datos en la plataforma (otro año, asistencias o notas).\n\n¿Eliminar SOLO esta inscripción? El estudiante y su historial se conservan.`
+      );
+      if (!confirmadoSolo) {
+        setProcesando(null);
+        return;
+      }
+      await supabase.from("inscripciones").delete().eq("id", fila.id);
+    } else {
+      const confirmado = window.confirm(
+        `¿Eliminar definitivamente a ${nombre}?\n\nNo tiene otros datos, así que se borra el registro completo para que la familia pueda volver a inscribirlo si corresponde.`
+      );
+      if (!confirmado) {
+        setProcesando(null);
+        return;
+      }
+      await supabase.from("estudiantes").delete().eq("id", fila.estudiante_id);
+    }
     setProcesando(null);
     cargar();
   }
@@ -343,16 +377,16 @@ export default function InscripcionInstitucional() {
 
       <form onSubmit={guardar} className="bg-card border border-border rounded-xl p-5 grid md:grid-cols-2 gap-4">
         <Campo label="Cédula del tutor" value={tutorCedula} onChange={setTutorCedula} required />
-        <Campo label="Nombre completo del tutor" value={tutorNombre} onChange={setTutorNombre} required />
-        <Campo label="Parentesco" value={tutorParentesco} onChange={setTutorParentesco} />
+        <Campo label="Nombre completo del tutor" value={tutorNombre} onChange={setTutorNombre} required mayuscula />
+        <Campo label="Parentesco" value={tutorParentesco} onChange={setTutorParentesco} mayuscula />
         <Campo label="Teléfono" value={tutorTelefono} onChange={setTutorTelefono} />
         <Campo label="Correo electrónico" value={tutorEmail} onChange={setTutorEmail} type="email" />
-        <Campo label="Dirección" value={tutorDireccion} onChange={setTutorDireccion} />
+        <Campo label="Dirección" value={tutorDireccion} onChange={setTutorDireccion} mayuscula />
 
         <div className="md:col-span-2 border-t border-border pt-4 mt-1 text-[12.5px] font-semibold text-text-soft">
           DATOS DEL ESTUDIANTE
         </div>
-        <Campo label="Nombre completo del estudiante" value={estudianteNombre} onChange={setEstudianteNombre} required />
+        <Campo label="Nombre completo del estudiante" value={estudianteNombre} onChange={setEstudianteNombre} required mayuscula />
         <Campo label="Fecha de nacimiento" value={fechaNacimiento} onChange={setFechaNacimiento} type="date" />
 
         <label className="flex flex-col gap-1.5 text-[13px] font-medium">
@@ -482,10 +516,10 @@ export default function InscripcionInstitucional() {
 
                 {editandoId === p.id && formEdicion && (
                   <div className="bg-bg rounded-lg p-3 grid md:grid-cols-2 gap-3">
-                    <Campo label="Apellidos y nombres del estudiante" value={formEdicion.nombre} onChange={(v) => setFormEdicion({ ...formEdicion, nombre: v })} required />
+                    <Campo label="Apellidos y nombres del estudiante" value={formEdicion.nombre} onChange={(v) => setFormEdicion({ ...formEdicion, nombre: v })} required mayuscula />
                     <Campo label="Cédula del estudiante (solo números)" value={formEdicion.cedula} onChange={(v) => setFormEdicion({ ...formEdicion, cedula: v })} />
                     <Campo label="Fecha de nacimiento" type="date" value={formEdicion.fecha} onChange={(v) => setFormEdicion({ ...formEdicion, fecha: v })} />
-                    <Campo label="Nombre del padre/madre/tutor" value={formEdicion.tutorNombre} onChange={(v) => setFormEdicion({ ...formEdicion, tutorNombre: v })} />
+                    <Campo label="Nombre del padre/madre/tutor" value={formEdicion.tutorNombre} onChange={(v) => setFormEdicion({ ...formEdicion, tutorNombre: v })} mayuscula />
                     <Campo label="Teléfono del padre/madre/tutor" value={formEdicion.tutorTelefono} onChange={(v) => setFormEdicion({ ...formEdicion, tutorTelefono: v })} />
                     <Campo label="Cédula del padre/madre/tutor (solo números)" value={formEdicion.tutorCedula} onChange={(v) => setFormEdicion({ ...formEdicion, tutorCedula: v })} />
                     {p.estudiantes?.verificar && (
@@ -649,12 +683,14 @@ function Campo({
   onChange,
   type = "text",
   required = false,
+  mayuscula = false,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   type?: string;
   required?: boolean;
+  mayuscula?: boolean;
 }) {
   return (
     <label className="flex flex-col gap-1.5 text-[13px] font-medium">
@@ -663,8 +699,8 @@ function Campo({
         type={type}
         required={required}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-11 w-full rounded-lg border border-border px-3 text-sm bg-card focus:outline-none focus:border-teal"
+        onChange={(e) => onChange(mayuscula ? e.target.value.toLocaleUpperCase("es") : e.target.value)}
+        className={`h-11 w-full rounded-lg border border-border px-3 text-sm bg-card focus:outline-none focus:border-teal${mayuscula ? " uppercase" : ""}`}
       />
     </label>
   );
