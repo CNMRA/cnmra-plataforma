@@ -120,12 +120,34 @@ export default function CursoDetallePage({ params }: { params: Promise<{ cursoId
     await cargarCurso();
   }
 
+  // Quita al estudiante de la lista de este curso SIN borrar su historial.
+  // Solo si el estudiante no tiene ningún dato cargado (sin inscripciones, asistencias,
+  // notas ni registros anecdóticos) se permite eliminarlo por completo.
   async function eliminarEstudiante(estudianteId: string, nombre: string) {
-    const confirmado = window.confirm(
-      `¿Eliminar a ${nombre} de este curso?\n\nEsta acción no se puede deshacer: se borran también su asistencia, registro anecdótico y calificaciones.`
-    );
-    if (!confirmado) return;
-    await supabase.from("estudiantes").delete().eq("id", estudianteId);
+    const contar = (tabla: string) =>
+      supabase.from(tabla).select("id", { count: "exact", head: true }).eq("estudiante_id", estudianteId);
+    const [insc, asist, notas, anec] = await Promise.all([
+      contar("inscripciones"),
+      contar("asistencias"),
+      contar("calificaciones"),
+      contar("registros_anecdoticos"),
+    ]);
+    const tieneDatos =
+      (insc.count ?? 0) > 0 || (asist.count ?? 0) > 0 || (notas.count ?? 0) > 0 || (anec.count ?? 0) > 0;
+
+    if (tieneDatos) {
+      const confirmado = window.confirm(
+        `¿Quitar a ${nombre} de este curso?\n\nNo se borra nada: el/la estudiante sigue en la plataforma con sus notas, asistencia e inscripciones. Solo deja de figurar en la lista de este curso.`
+      );
+      if (!confirmado) return;
+      await supabase.from("estudiantes").update({ seccion_id: null }).eq("id", estudianteId);
+    } else {
+      const confirmado = window.confirm(
+        `¿Eliminar definitivamente a ${nombre}?\n\nNo tiene ningún dato cargado (ni asistencia, ni notas, ni inscripciones), así que se borra el registro completo. Esta acción no se puede deshacer.`
+      );
+      if (!confirmado) return;
+      await supabase.from("estudiantes").delete().eq("id", estudianteId);
+    }
     await cargarCurso();
   }
 
@@ -530,7 +552,7 @@ function FilaEstudiante({
         <button
           type="button"
           onClick={() => onEliminar(estudiante.id, estudiante.nombre_completo)}
-          title="Eliminar estudiante"
+          title="Quitar de este curso"
           className="text-base px-1.5 py-1 shrink-0"
         >
           🗑️
@@ -630,7 +652,7 @@ function PanelAsistencia({
               <button
                 type="button"
                 onClick={() => onEliminarEstudiante(e.id, e.nombre_completo)}
-                title="Eliminar estudiante"
+                title="Quitar de este curso"
                 className="text-base px-1 shrink-0"
               >
                 🗑️
@@ -1115,5 +1137,5 @@ const SITUACIONES_ANECDOTICO: {
   { valor: "no_entrega_tarea", etiqueta: "No entrega tarea", categoria: "atencion", requiereDetalle: false },
   { valor: "inconducta", etiqueta: "Situación de inconducta o indisciplina", categoria: "conducta", requiereDetalle: true },
   { valor: "buena_conducta", etiqueta: "Buena conducta", categoria: "positivo", requiereDetalle: false },
-  { valor: "otra_pedagogica", etiqueta: "Otra situación pedagógica", categoria: "atencion", requiereDetalle: true },
+  { valor: "otra_pedagogica", etiqueta: "Otra situación pedagógica", categoria: "atencion", requiereDetalle: false || true },
 ];
