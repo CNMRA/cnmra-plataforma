@@ -1137,5 +1137,5 @@ const SITUACIONES_ANECDOTICO: {
   { valor: "no_entrega_tarea", etiqueta: "No entrega tarea", categoria: "atencion", requiereDetalle: false },
   { valor: "inconducta", etiqueta: "Situación de inconducta o indisciplina", categoria: "conducta", requiereDetalle: true },
   { valor: "buena_conducta", etiqueta: "Buena conducta", categoria: "positivo", requiereDetalle: false },
-  { valor: "otra_pedagogica", etiqueta: "Otra situación pedagógica", categoria: "atencion", requiereDetalle: false || true },
+  { valor: "otra_pedagogica", etiqueta: "Otra situación pedagógica", categoria: "atencion", requiereDetalle: true },
 ];
