@@ -3,6 +3,9 @@
 //
 // - Notas de 1 a 5, siempre números naturales (sin decimales).
 // - La "ordinaria" es el promedio de etapa 1 y etapa 2.
+// - Excepción: un 1 en la 2ª etapa deja la ordinaria APLAZADA (nota 1) de forma
+//   directa, aunque la 1ª etapa haya sido 5. La regla no corre a la inversa: un 1 en
+//   la 1ª etapa sí puede compensarse con la 2ª (ej. 1 y 3 → promedio 2, aprobado).
 // - Nota mínima para aprobar: 2 (debe alcanzarse de forma exacta: un promedio
 //   de 1,5 NO redondea a 2 — se considera no aprobada).
 // - Para promedios de 2,5 en adelante sí rige el redondeo matemático normal
@@ -24,6 +27,7 @@ export function tieneRegularizacion(grado: string | null | undefined): boolean {
 
 /** Calcula la nota de la ordinaria a partir de etapa 1 y etapa 2, aplicando la regla paraguaya de redondeo. */
 export function calcularOrdinaria(etapa1: number, etapa2: number): number {
+  if (etapa2 === 1) return 1; // 1 en la 2ª etapa: aplazada directamente, sin promediar
   const promedio = (etapa1 + etapa2) / 2;
   if (promedio === 1.5) return 1; // excepción: no redondea a la nota mínima (2)
   return Math.round(promedio); // 2,5→3, 3,5→4, 4,5→5 (redondeo matemático normal)
