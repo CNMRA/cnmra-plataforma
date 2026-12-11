@@ -39,6 +39,7 @@ type FormEdicion = {
   tutorNombre: string;
   tutorTelefono: string;
   tutorCedula: string;
+  cursoId: string;
 };
 
 // Nombres siempre en MAYÚSCULA, sin espacios de más
@@ -113,6 +114,7 @@ export default function CursosPage() {
       tutorNombre: m.estudiantes?.familias?.tutor_nombre ?? "",
       tutorTelefono: m.estudiantes?.familias?.tutor_telefono ?? "",
       tutorCedula: m.estudiantes?.familias?.tutor_cedula ?? "",
+      cursoId: m.curso_solicitado_id ?? "",
     });
   }
 
@@ -125,6 +127,19 @@ export default function CursosPage() {
     }
     setGuardandoEdicion(true);
     setMensajeEdicion(null);
+
+    // Si cambió el curso, buscamos la sección A del curso nuevo antes de guardar nada
+    const cambioCurso = !!formEdicion.cursoId && formEdicion.cursoId !== m.curso_solicitado_id;
+    let seccionANueva: string | null = null;
+    if (cambioCurso) {
+      const cursoNuevo = cursos.find((c) => c.id === formEdicion.cursoId);
+      seccionANueva = cursoNuevo?.secciones.find((x) => x.nombre === "A")?.id ?? null;
+      if (!seccionANueva) {
+        setMensajeEdicion("El curso elegido no tiene sección A. No se guardó nada.");
+        setGuardandoEdicion(false);
+        return;
+      }
+    }
 
     const cambios: Record<string, unknown> = {
       nombre_completo: nombre,
@@ -156,6 +171,25 @@ export default function CursosPage() {
         cargar();
         return;
       }
+    }
+
+    if (cambioCurso) {
+      const { error: errorCurso } = await supabase
+        .from("inscripciones")
+        .update({ curso_solicitado_id: formEdicion.cursoId, seccion_asignada_id: seccionANueva })
+        .eq("id", m.id);
+      if (errorCurso) {
+        setMensajeEdicion("Se guardaron los datos, pero NO se pudo cambiar el curso: " + errorCurso.message);
+        setGuardandoEdicion(false);
+        cargar();
+        return;
+      }
+      // Si la familia ya había completado la ficha 2027, también se actualiza el curso en la ficha
+      await supabase
+        .from("fichas_matriculacion")
+        .update({ curso_id: formEdicion.cursoId })
+        .eq("estudiante_id", m.estudiante_id)
+        .eq("anio_lectivo", anio);
     }
 
     setGuardandoEdicion(false);
@@ -326,6 +360,20 @@ export default function CursosPage() {
                                   </div>
                                   {editandoId === m.id && formEdicion && (
                                     <div className="bg-card border border-border rounded-lg p-3 grid sm:grid-cols-2 gap-3 my-1">
+                                      <label className="sm:col-span-2 flex flex-col gap-1.5 text-[12.5px] font-medium">
+                                        Curso y turno (si se equivocó, elegí el correcto)
+                                        <select
+                                          value={formEdicion.cursoId}
+                                          onChange={(e) => setFormEdicion({ ...formEdicion, cursoId: e.target.value })}
+                                          className="h-10 w-full rounded-lg border border-border px-3 text-sm bg-card focus:outline-none focus:border-teal"
+                                        >
+                                          {cursos.map((cc) => (
+                                            <option key={cc.id} value={cc.id}>
+                                              {nombreCurso(cc)}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
                                       <Campo label="Apellidos y nombres del estudiante" value={formEdicion.nombre} onChange={(v) => setFormEdicion({ ...formEdicion, nombre: v })} />
                                       <Campo label="Cédula del estudiante (solo números)" value={formEdicion.cedula} onChange={(v) => setFormEdicion({ ...formEdicion, cedula: v })} />
                                       <Campo label="Fecha de nacimiento" type="date" value={formEdicion.fecha} onChange={(v) => setFormEdicion({ ...formEdicion, fecha: v })} />
