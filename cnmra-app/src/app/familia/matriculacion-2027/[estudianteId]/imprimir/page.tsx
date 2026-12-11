@@ -257,7 +257,7 @@ export default async function Matriculacion2027Imprimir({ params }: { params: Pr
           </tr>
           <tr>
             <td className="campo">Pueblo indígena</td>
-            <td>{ficha.pueblo_indigena ?? "—"}</td>
+            <td>{!ficha.pueblo_indigena ? "—" : ficha.pueblo_indigena.toUpperCase() === "NO" ? "No" : `Sí — ${ficha.pueblo_indigena}`}</td>
           </tr>
         </table>
 
