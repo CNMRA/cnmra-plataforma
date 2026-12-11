@@ -10,6 +10,16 @@ import { RESPUESTAS_HC_VACIAS, validarHC, type RespuestasHC } from "@/components
 const ANIO_LECTIVO = 2027;
 const CUPO_MAXIMO = 30;
 
+// Pueblos indígenas del Paraguay (19 pueblos, agrupados por familia lingüística)
+const PUEBLOS_INDIGENAS: { familia: string; pueblos: string[] }[] = [
+  { familia: "Guaraní", pueblos: ["AVÁ GUARANÍ", "MBYA GUARANÍ", "PÃI TAVYTERÃ", "GUARANÍ ÑANDÉVA", "GUARANÍ OCCIDENTAL", "ACHÉ"] },
+  { familia: "Maskoy", pueblos: ["ENXET SUR", "ENLHET NORTE", "SANAPANÁ", "ANGAITÉ", "GUANÁ", "TOBA MASKOY"] },
+  { familia: "Mataco Mataguayo", pueblos: ["NIVACLÉ", "MAKÁ", "MANJUI"] },
+  { familia: "Zamuco", pueblos: ["AYOREO", "YVYTOSO", "TOMÁRÃHO"] },
+  { familia: "Guaicurú", pueblos: ["QOM (TOBA QOM)"] },
+];
+const LISTA_PUEBLOS = PUEBLOS_INDIGENAS.flatMap((g) => g.pueblos);
+
 // Primera apertura (hora de Paraguay): 8°, 9°, 2° y 3° curso. Desde esta fecha la matriculación 2027 está abierta para las familias.
 const FECHA_APERTURA_MATRICULACION = "2026-11-23";
 // Segunda apertura: 7° grado y 1° curso.
@@ -185,7 +195,10 @@ export default function Matriculacion2027Wizard({ params }: { params: Promise<{ 
   const [turnoElegido, setTurnoElegido] = useState("");
   const [cursoId, setCursoId] = useState("");
   const [nacionalidad, setNacionalidad] = useState("Paraguaya");
-  const [puebloIndigena, setPuebloIndigena] = useState("");
+  // "" = sin responder, "si" / "no". Si es "si", se elige el pueblo (o "OTRO" y se escribe).
+  const [esIndigena, setEsIndigena] = useState("");
+  const [puebloSel, setPuebloSel] = useState("");
+  const [puebloOtro, setPuebloOtro] = useState("");
   const [coberturaMedica, setCoberturaMedica] = useState("");
   const [grupoSanguineo, setGrupoSanguineo] = useState("");
   const [enfermedades, setEnfermedades] = useState("");
@@ -271,7 +284,24 @@ export default function Matriculacion2027Wizard({ params }: { params: Promise<{ 
       setTurnoElegido(cursoDeLaFicha?.turno ?? "");
 
       setNacionalidad(f.nacionalidad ?? "Paraguaya");
-      setPuebloIndigena(f.pueblo_indigena ?? "");
+      const pi = (f.pueblo_indigena ?? "").trim().toLocaleUpperCase("es");
+      if (!pi) {
+        setEsIndigena("");
+        setPuebloSel("");
+        setPuebloOtro("");
+      } else if (pi === "NO") {
+        setEsIndigena("no");
+        setPuebloSel("");
+        setPuebloOtro("");
+      } else if (LISTA_PUEBLOS.includes(pi)) {
+        setEsIndigena("si");
+        setPuebloSel(pi);
+        setPuebloOtro("");
+      } else {
+        setEsIndigena("si");
+        setPuebloSel("OTRO");
+        setPuebloOtro(pi);
+      }
       setCoberturaMedica(f.cobertura_medica ?? "");
       setGrupoSanguineo(f.grupo_sanguineo ?? "");
       setEnfermedades(f.enfermedades_alergias ?? "");
@@ -399,6 +429,14 @@ export default function Matriculacion2027Wizard({ params }: { params: Promise<{ 
       setMensaje("Seleccioná el grado/curso para 2027.");
       return;
     }
+    if (!esIndigena) {
+      setMensaje("Indicá si el/la estudiante pertenece o no a un pueblo indígena.");
+      return;
+    }
+    if (esIndigena === "si" && (!puebloSel || (puebloSel === "OTRO" && !puebloOtro.trim()))) {
+      setMensaje("Indicá a qué pueblo o parcialidad indígena pertenece el/la estudiante.");
+      return;
+    }
     const cursoSeleccionado = cursos.find((c) => c.id === cursoId);
     if (cursoSeleccionado && cursoSeleccionado.id !== ficha?.curso_id && !cursoDisponible(cursoSeleccionado)) {
       setMensaje(`La matriculación para ese curso se habilita el ${etiquetaFecha(fechaAperturaCurso(cursoSeleccionado.grado))}.`);
@@ -426,7 +464,12 @@ export default function Matriculacion2027Wizard({ params }: { params: Promise<{ 
           tramite,
           curso_id: cursoId,
           nacionalidad: nacionalidad.trim() || null,
-          pueblo_indigena: puebloIndigena.trim() || null,
+          pueblo_indigena:
+            esIndigena === "no"
+              ? "NO"
+              : esIndigena === "si"
+                ? (puebloSel === "OTRO" ? puebloOtro.replace(/\s+/g, " ").trim().toLocaleUpperCase("es") : puebloSel) || null
+                : null,
           cobertura_medica: coberturaMedica || null,
           grupo_sanguineo: grupoSanguineo.trim() || null,
           enfermedades_alergias: enfermedades.trim() || null,
@@ -646,6 +689,76 @@ export default function Matriculacion2027Wizard({ params }: { params: Promise<{ 
               </select>
             </label>
           )}
+
+          <div className="border-t border-border pt-4">
+            <h2 className="font-semibold text-sm mb-3">I. Datos del estudiante</h2>
+            <div className="flex flex-col gap-3">
+              <label className="flex flex-col gap-1.5 text-[13px] font-medium">
+                Nacionalidad
+                <input
+                  value={nacionalidad}
+                  onChange={(e) => setNacionalidad(e.target.value)}
+                  className="h-11 rounded-lg border border-border px-3 text-sm bg-card max-w-xs"
+                />
+              </label>
+              <div className="flex flex-col gap-1.5 text-[13px] font-medium">
+                ¿El/la estudiante pertenece a un pueblo indígena?
+                <div className="flex gap-4">
+                  <label className="flex items-center gap-2 text-sm font-normal">
+                    <input
+                      type="radio"
+                      name="esIndigena"
+                      checked={esIndigena === "no"}
+                      onChange={() => {
+                        setEsIndigena("no");
+                        setPuebloSel("");
+                        setPuebloOtro("");
+                      }}
+                    />
+                    No
+                  </label>
+                  <label className="flex items-center gap-2 text-sm font-normal">
+                    <input type="radio" name="esIndigena" checked={esIndigena === "si"} onChange={() => setEsIndigena("si")} />
+                    Sí
+                  </label>
+                </div>
+              </div>
+              {esIndigena === "si" && (
+                <>
+                  <label className="flex flex-col gap-1.5 text-[13px] font-medium">
+                    ¿A qué pueblo o parcialidad pertenece?
+                    <select
+                      value={puebloSel}
+                      onChange={(e) => setPuebloSel(e.target.value)}
+                      className="h-11 rounded-lg border border-border px-3 text-sm bg-card max-w-xs"
+                    >
+                      <option value="">Seleccionar…</option>
+                      {PUEBLOS_INDIGENAS.map((g) => (
+                        <optgroup key={g.familia} label={g.familia}>
+                          {g.pueblos.map((pu) => (
+                            <option key={pu} value={pu}>
+                              {pu}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      <option value="OTRO">OTRO (escribir)</option>
+                    </select>
+                  </label>
+                  {puebloSel === "OTRO" && (
+                    <label className="flex flex-col gap-1.5 text-[13px] font-medium">
+                      Escribí el pueblo o parcialidad
+                      <input
+                        value={puebloOtro}
+                        onChange={(e) => setPuebloOtro(e.target.value.toLocaleUpperCase("es"))}
+                        className="h-11 rounded-lg border border-border px-3 text-sm bg-card max-w-xs uppercase"
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
 
           <div className="border-t border-border pt-4">
             <h2 className="font-semibold text-sm mb-3">II. Salud y necesidades de apoyo</h2>
